@@ -480,6 +480,25 @@ using Test
             end
         end
 
+        @testset "unescaped quotes stay unescaped" begin
+            s = """
+            \"""
+            ```jldoctest
+            julia> f(("i",))
+            ("i",)
+            ```
+
+            ```julia
+            A = "hello \\\$x"
+            ```
+            \"""
+            f
+            """
+            for style in ALL_STYLES
+                test_format(s, s, style; format_docstrings=true)
+            end
+        end
+
         @testset "normalisation of triple quotes" begin
             # Regardless of how the user has escaped their triple quotes inside docstrings,
             # we want to always normalise them to `\"""`
