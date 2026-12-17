@@ -22,17 +22,27 @@ function unescape_docstring_code(text::AbstractString, context::FormatDocstringC
         replace(text, (k => v for (k, v) in _REPLACEMENT_PAIRS)...)
     end
 end
-function escape_docstring_code(text::AbstractString, context::FormatDocstringContext)
+function escape_docstring_code(
+    text::AbstractString,
+    context::FormatDocstringContext;
+    escape_quotes::Bool = true,
+)
     return if context === MarkdownFile
         text
     elseif context === TripleQuotedDocstring
         # If the output is within a triple-quoted docstring, then we don't need to
         # fully escape `"""`: we can get away with just doing `\\"""`.
         text_chunks = split(text, "\"\"\"")
-        text_chunks = map(x -> escape_docstring_code(x, SingleQuotedDocstring), text_chunks)
+        text_chunks = map(
+            x -> escape_docstring_code(x, SingleQuotedDocstring; escape_quotes),
+            text_chunks,
+        )
         join(text_chunks, "\\\"\"\"")
     else
-        replace(text, (v => k for (k, v) in _REPLACEMENT_PAIRS)...)
+        replace(
+            text,
+            (v => k for (k, v) in _REPLACEMENT_PAIRS if escape_quotes || v != "\"")...,
+        )
     end
 end
 
@@ -63,9 +73,14 @@ function format_docstring_code(text::AbstractString, fr::FormatRule)
         # `raw"""..."""`) are not valid docstrings, so we don't have to worry about them.
         #
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/1224
+        #
+        # A lone `"` doesn't need escaping inside a triple-quoted docstring, so we only
+        # escape quotes there if the original code already did.
+        escape_quotes = fr.context !== TripleQuotedDocstring || occursin("\\\"", text)
         escape_docstring_code(
             _format_text(unescape_docstring_code(text, fr.context), fr.style, fr.opts),
-            fr.context,
+            fr.context;
+            escape_quotes,
         )
     catch e
         if e isa JuliaSyntax.ParseError
