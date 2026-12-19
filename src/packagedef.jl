@@ -361,7 +361,12 @@ include("internal/utils.jl")
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 main(String["--help"])
-                main(String["--check", "--verbose", sandbox_dir])
+                # `--format-markdown=true` makes this also format the `.md` files in
+                # `docs/`, which are skipped by default. Without it, compiling the
+                # Markdown path (CommonMark parsing plus our code block formatting)
+                # costs around a second in every `jlfmt` run on a project that sets
+                # `format_markdown = true`.
+                main(String["--check", "--verbose", "--format-markdown=true", sandbox_dir])
             end
         end
     end
