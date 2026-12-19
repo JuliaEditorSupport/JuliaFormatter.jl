@@ -1,3 +1,7 @@
+# v2.15.0
+
+Avoid unnecessarily escaping quotes inside triple-quoted docstrings (and indeed, eagerly _unescape_ them). (#1294, #1295)
+
 # v2.14.13
 
 Add Markdown formatting to precompilation workload. (#1296)
