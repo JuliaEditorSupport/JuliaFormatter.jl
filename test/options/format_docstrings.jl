@@ -465,7 +465,6 @@ using Test
         for escaped_julia_code in (
             raw"@macro a.\$s",
             raw"A \\ b",
-            "A = \\\"hello\\\"",
         )
             s = """
             \"""
@@ -480,7 +479,8 @@ using Test
             end
         end
 
-        @testset "unescaped quotes stay unescaped" begin
+        @testset "quotes in triple-quoted docstrings" begin
+            # Existing quotes aren't escaped
             s = """
             \"""
             ```jldoctest
@@ -496,6 +496,82 @@ using Test
             """
             for style in ALL_STYLES
                 test_format(s, s, style; format_docstrings=true)
+            end
+
+            # Escaped quotes are unescaped
+            for (s, expected) in (
+                (
+                    """
+                    \"""
+                    ```julia
+                    A = \\"hello\\"
+                    ```
+                    \"""
+                    f
+                    """,
+                    """
+                    \"""
+                    ```julia
+                    A = "hello"
+                    ```
+                    \"""
+                    f
+                    """,
+                ),
+                (
+                    """
+                    \"""
+                    ```julia
+                    A = "a" * \\"b\\"
+                    ```
+                    \"""
+                    f
+                    """,
+                    """
+                    \"""
+                    ```julia
+                    A = "a" * "b"
+                    ```
+                    \"""
+                    f
+                    """,
+                ),
+            )
+                for style in ALL_STYLES
+                    test_format(s, expected, style; format_docstrings=true)
+                end
+            end
+
+            @testset "lone quotes next to triple quotes" begin
+                # This is a very pathological example where we have
+                # 
+                # 1. triple-quoted strings inside a docstring;
+                # 2. the contents of the triple-quoted string themselves contain quotes.
+                #
+                # This makes sure that we do escape the quotes correctly when formatting
+                # the docstring. See _escape_quote_run in the source code.
+                for s in (
+                    """
+                    \"""
+                    ```julia
+                    x = \\\"""\\"a\\\"""
+                    ```
+                    \"""
+                    f
+                    """,
+                    """
+                    \"""
+                    ```julia
+                    x = \\\"""a\\\"""\\"
+                    ```
+                    \"""
+                    f
+                    """,
+                )
+                    for style in ALL_STYLES
+                        test_format(s, s, style; format_docstrings=true)
+                    end
+                end
             end
         end
 

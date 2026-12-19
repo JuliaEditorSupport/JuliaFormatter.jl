@@ -13,37 +13,43 @@ const _REPLACEMENT_PAIRS = (
     # Not sure what other replacements are needed?
     "\\\\" => "\\",
     "\\\$" => "\$",
-    "\\\"" => "\"",
 )
+
 function unescape_docstring_code(text::AbstractString, context::FormatDocstringContext)
     return if context === MarkdownFile
         text
     else
-        replace(text, (k => v for (k, v) in _REPLACEMENT_PAIRS)...)
+        replace(text, _REPLACEMENT_PAIRS..., "\\\"" => "\"")
     end
 end
-function escape_docstring_code(
-    text::AbstractString,
-    context::FormatDocstringContext;
-    escape_quotes::Bool = true,
-)
+
+function escape_docstring_code(text::AbstractString, context::FormatDocstringContext)
     return if context === MarkdownFile
         text
-    elseif context === TripleQuotedDocstring
-        # If the output is within a triple-quoted docstring, then we don't need to
-        # fully escape `"""`: we can get away with just doing `\\"""`.
-        text_chunks = split(text, "\"\"\"")
-        text_chunks = map(
-            x -> escape_docstring_code(x, SingleQuotedDocstring; escape_quotes),
-            text_chunks,
-        )
-        join(text_chunks, "\\\"\"\"")
+    elseif context === SingleQuotedDocstring
+        # single quotes must be escaped.
+        replace(text, (v => k for (k, v) in _REPLACEMENT_PAIRS)..., "\"" => "\\\"")
     else
-        replace(
-            text,
-            (v => k for (k, v) in _REPLACEMENT_PAIRS if escape_quotes || v != "\"")...,
-        )
+        # We have to do all other replacements before (possibly) escaping quotes, so that
+        # the backslashes added to quotes don't get doubly escaped.
+        text = replace(text, (v => k for (k, v) in _REPLACEMENT_PAIRS)...)
+        # Inside a triple-quoted docstring, a single quote `"` only needs escaping if it is
+        # part of a run of three or more quotes, because three unescaped quotes in a row
+        # would end the docstring.
+        replace(text, r"\"{3,}" => _escape_quote_run)
     end
+end
+
+# Escape a run of three or more quotes inside the contents of a triple-quoted docstring. We
+# split the run into groups of three (the last group may have only one or two quotes), and
+# escape the first quote of each group. If we don't do this, then the docstring will be
+# prematurely ended by any group of three unescaped quotes. e.g.
+#
+#     """     ->  \"""
+#     """"    ->  \"""\"
+#     """"""  ->  \"""\"""
+function _escape_quote_run(run::AbstractString)
+    return join(i % 3 == 1 ? "\\\"" : "\"" for i in 1:length(run))
 end
 
 function format_docstring_code(text::AbstractString, fr::FormatRule)
@@ -73,14 +79,9 @@ function format_docstring_code(text::AbstractString, fr::FormatRule)
         # `raw"""..."""`) are not valid docstrings, so we don't have to worry about them.
         #
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/1224
-        #
-        # A lone `"` doesn't need escaping inside a triple-quoted docstring, so we only
-        # escape quotes there if the original code already did.
-        escape_quotes = fr.context !== TripleQuotedDocstring || occursin("\\\"", text)
         escape_docstring_code(
             _format_text(unescape_docstring_code(text, fr.context), fr.style, fr.opts),
-            fr.context;
-            escape_quotes,
+            fr.context,
         )
     catch e
         if e isa JuliaSyntax.ParseError
