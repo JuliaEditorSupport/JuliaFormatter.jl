@@ -361,7 +361,7 @@ include("internal/utils.jl")
         redirect_stdout(devnull) do
             redirect_stderr(devnull) do
                 main(String["--help"])
-                main(String["--check", "--verbose", sandbox_dir])
+                main(String["--check", "--verbose", "--format-markdown=true", sandbox_dir])
             end
         end
     end
