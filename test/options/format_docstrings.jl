@@ -480,65 +480,67 @@ using Test
         end
 
         @testset "quotes in triple-quoted docstrings" begin
-            # Existing quotes aren't escaped
-            s = """
-            \"""
-            ```jldoctest
-            julia> f(("i",))
-            ("i",)
-            ```
+            @testset "existing quotes aren't escaped" begin
+                s = """
+                \"""
+                ```jldoctest
+                julia> f(("i",))
+                ("i",)
+                ```
 
-            ```julia
-            A = "hello \\\$x"
-            ```
-            \"""
-            f
-            """
-            for style in ALL_STYLES
-                test_format(s, s, style; format_docstrings=true)
+                ```julia
+                A = "hello \\\$x"
+                ```
+                \"""
+                f
+                """
+                for style in ALL_STYLES
+                    test_format(s, s, style; format_docstrings=true)
+                end
             end
 
-            # Escaped quotes are unescaped
-            for (s, expected) in (
-                (
-                    """
-                    \"""
-                    ```julia
-                    A = \\"hello\\"
-                    ```
-                    \"""
-                    f
-                    """,
-                    """
-                    \"""
-                    ```julia
-                    A = "hello"
-                    ```
-                    \"""
-                    f
-                    """,
-                ),
-                (
-                    """
-                    \"""
-                    ```julia
-                    A = "a" * \\"b\\"
-                    ```
-                    \"""
-                    f
-                    """,
-                    """
-                    \"""
-                    ```julia
-                    A = "a" * "b"
-                    ```
-                    \"""
-                    f
-                    """,
-                ),
-            )
-                for style in ALL_STYLES
-                    test_format(s, expected, style; format_docstrings=true)
+            @testset "escaped quotes are unescaped" begin
+                for (s, expected) in (
+                    (
+                        """
+                        \"""
+                        ```julia
+                        A = \\"hello\\"
+                        ```
+                        \"""
+                        f
+                        """,
+                        """
+                        \"""
+                        ```julia
+                        A = "hello"
+                        ```
+                        \"""
+                        f
+                        """,
+                    ),
+                    (
+                        """
+                        \"""
+                        ```julia
+                        A = "a" * \\"b\\"
+                        ```
+                        \"""
+                        f
+                        """,
+                        """
+                        \"""
+                        ```julia
+                        A = "a" * "b"
+                        ```
+                        \"""
+                        f
+                        """,
+                    ),
+                )
+                    for style in ALL_STYLES
+                        test_format(s, expected, style; format_docstrings=true)
+                    end
                 end
             end
 
