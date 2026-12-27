@@ -6,7 +6,7 @@ repos:
   hooks:
   - id: julia-formatter
     name: "Julia Formatter"
-    entry: "jlfmt --inplace"
+    entry: "julia --project=. --threads=auto -e 'import JuliaFormatter: format; format(ARGS)'"
     pass_filenames: true
     always_run: false
     types: [file]
