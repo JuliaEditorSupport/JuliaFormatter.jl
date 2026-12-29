@@ -474,7 +474,7 @@ function is_macrostr(t::JuliaSyntax.GreenNode)::Bool
 end
 
 function contains_macrostr(t::JuliaSyntax.GreenNode)::Bool
-    if kind(t) in KSet"StringMacroName CmdMacroName"
+    if kind(t) in KSet"StrMacroName CmdMacroName"
         return true
     elseif kind(t) === "quote" && haschildren(t)
         return contains_macrostr(t[1])

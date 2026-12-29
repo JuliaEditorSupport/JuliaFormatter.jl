@@ -458,7 +458,7 @@ function pretty(
         p_binaryopcall(style, node, s, ctx, lineage)
     elseif k === K"function"
         p_functiondef(style, node, s, ctx, lineage)
-    elseif k in KSet"MacroName StringMacroName CmdMacroName"
+    elseif k in KSet"MacroName StrMacroName CmdMacroName"
         p_macroname(style, node, s, ctx, lineage)
     elseif k === K"macro"
         p_macro(style, node, s, ctx, lineage)
@@ -1323,7 +1323,7 @@ function should_add_return_to_last_statement(
             kind(maybe_docstring) === K"string" || (
                 kind(maybe_docstring) === K"macrocall" &&
                 haschildren(maybe_docstring) &&
-                kind(maybe_docstring[1]) === K"StringMacroName"
+                kind(maybe_docstring[1]) === K"StrMacroName"
             )
         if preceded_by_newline && then_preceded_by_docstring
             return false
