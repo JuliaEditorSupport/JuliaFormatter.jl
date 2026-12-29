@@ -1,7 +1,7 @@
 using Pkg: Pkg
 Pkg.develop(; path = dirname(@__DIR__))
 
-using Documenter, DocumenterCodeBlocks, JuliaFormatter
+using Documenter, JuliaFormatter
 
 makedocs(;
     sitename = "JuliaFormatter",
@@ -36,7 +36,7 @@ makedocs(;
         "Project Status" => "status.md",
     ],
     checkdocs = :export,
-    plugins = [CodeBlocks()],
+    plugins = [],
 )
 
 deploydocs(;
