@@ -454,7 +454,7 @@ function pretty(
         p_binaryopcall(style, node, s, ctx, lineage)
     elseif k === K"function"
         p_functiondef(style, node, s, ctx, lineage)
-    elseif k in KSet"MacroName StrMacroName CmdMacroName"
+    elseif k in KSet"macro_name StrMacroName CmdMacroName"
         p_macroname(style, node, s, ctx, lineage)
     elseif k === K"macro"
         p_macro(style, node, s, ctx, lineage)
@@ -602,8 +602,6 @@ function pretty(
         p_break(style, node, s, ctx, lineage)
     elseif k === K"continue"
         p_continue(style, node, s, ctx, lineage)
-    elseif k === K"inert"
-        p_inert(style, node, s, ctx, lineage)
     else
         @warn "unknown node" k node cursor_loc(s)
         if is_leaf(node)
@@ -787,27 +785,6 @@ function p_break(
 )
     style = getstyle(ds)
     t = FST(Break, nspaces(s))
-    if !haschildren(cst)
-        return t
-    end
-
-    for c in children(cst)
-        add_node!(t, pretty(style, c, s, ctx, lineage), s; join_lines = true)
-    end
-
-    return t
-end
-
-# $
-function p_inert(
-    ds::AbstractStyle,
-    cst::JuliaSyntax.GreenNode,
-    s::State,
-    ctx::PrettyContext,
-    lineage::Vector{Tuple{JuliaSyntax.Kind,Bool,Bool}},
-)
-    style = getstyle(ds)
-    t = FST(Inert, nspaces(s))
     if !haschildren(cst)
         return t
     end
@@ -1113,7 +1090,7 @@ function p_macrocall(
 
     for (i, a) in enumerate(childs)
         k = kind(a)
-        if JuliaSyntax.is_macro_name(a)
+        if Shims.is_macro_name(a)
             n = pretty(style, a, s, ctx, lineage)
             add_node!(t, n, s; join_lines = true)
         elseif k === K"("
@@ -1184,7 +1161,7 @@ function apply_trailing_comma_flag!(t::FST, cst::JuliaSyntax.GreenNode, childs)
     last_child = childs[i]
     allows_trailing_comma =
         i == 1 || # `A.@m` is a single child
-        JuliaSyntax.is_macro_name(last_child) ||
+        Shims.is_macro_name(last_child) ||
         is_closer(last_child) ||
         (
             kind(last_child) in KSet"vect hcat vcat ncat comprehension braces bracescat" &&

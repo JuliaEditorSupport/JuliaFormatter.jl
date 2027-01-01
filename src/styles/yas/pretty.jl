@@ -629,7 +629,7 @@ function p_macrocall(
     for (i, a) in enumerate(childs)
         override = (i == first_arg_idx) || kind(a) === K")"
 
-        if JuliaSyntax.is_macro_name(a) || kind(a) === K"("
+        if Shims.is_macro_name(a) || kind(a) === K"("
             n = pretty(style, a, s, newctx(ctx; can_separate_kwargs = false), lineage)
             add_node!(t, n, s; join_lines = true)
         elseif kind(a) === K","
