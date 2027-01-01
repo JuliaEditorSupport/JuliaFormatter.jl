@@ -3888,7 +3888,7 @@ end
 Format a splat such as `x...`.
 
 JuliaSyntax gives each of the three dots its own leaf node, so the CST for `x...` is
-[...](x, ., ., .). There may also be whitespace or comments before the dots, as in `x ...`.
+`[...](x, ., ., .)`. There may also be whitespace or comments before the dots, as in `x ...`.
 We join the dots, so that the FST has a single `...` token.
 
 `...` isn't an operator, but we still use a `Unary` FST node, because the nesting code for
