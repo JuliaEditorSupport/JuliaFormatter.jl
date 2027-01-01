@@ -3386,7 +3386,6 @@ function p_binaryopcall(
         is_expandable_shortcircuit = standalone_shortcircuit === Standalone &&
                                      can_transform_syntax(s, true),
         is_short_form_function = is_expandable_short_func,
-        is_assignment = is_assignment(cst) || defines_function(cst),
     )
 
     has_dot = kind(cst) === K"dotcall"

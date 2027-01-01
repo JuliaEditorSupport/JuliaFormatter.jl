@@ -365,9 +365,7 @@ function find_optimal_nest_placeholders(
         end
     elseif (fst.typ === Binary || fst.typ === Chain || fst.typ === Comparison)
         # Special handling for assignments - don't break LHS
-        if fst.typ === Binary &&
-           !isnothing(fst.metadata) &&
-           (fst.metadata::Metadata).is_assignment
+        if fst.typ === Binary && is_assignment(fst)
             # For assignments, find the operator position
             # Assignment structure: LHS placeholder op placeholder RHS
             # We want to avoid breaking before the operator

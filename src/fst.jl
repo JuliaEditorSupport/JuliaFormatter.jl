@@ -203,7 +203,6 @@ Base.@kwdef struct Metadata
     is_expandable_shortcircuit::Bool = false
 
     is_short_form_function::Bool = false
-    is_assignment::Bool = false
 
     # Indicates that this is a long-form function def that can be contracted to a short-form
     # one if needed.
@@ -966,11 +965,9 @@ end
 
 function is_assignment(x::FST)
     if x.typ === Binary
-        if isnothing(x.metadata)
-            return false
-        else
-            return (x.metadata::Metadata).is_assignment
-        end
+        # This includes short-form function definitions such as `f(x) = x`, as well as dotted
+        # assignments such as `a .= b` and `a .+= b`, since `op_symbol` ignores the dot.
+        return op_symbol(x) in (:(=), :(:=), Symbol("op="))
     end
 
     if (
@@ -1213,8 +1210,7 @@ function eq_to_in_normalization!(fst::FST, always_for_in::Bool, for_in_replaceme
             metadata = fst.metadata::Metadata
             # `op.val` is one of `=`, `in` or `∈`, which can't be dotted in a `for` loop.
             new_op = Op(Symbol(op.val), false)
-            fst.metadata =
-                Metadata(metadata; op = new_op, is_assignment = op_symbol(new_op) === :(=))
+            fst.metadata = Metadata(metadata; op = new_op)
         end
     elseif fst.typ === Block || fst.typ === Brackets || fst.typ === Filter
         past_if = false
