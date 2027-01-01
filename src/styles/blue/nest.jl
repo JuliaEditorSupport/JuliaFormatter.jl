@@ -110,7 +110,7 @@ function n_tuple!(
                 end
             elseif n.typ === TRAILINGCOMMA
                 if add_trailing_comma ||
-                   nodes[i-1].typ === OPERATOR && op_kind(nodes[i-1]) === K":"
+                   nodes[i-1].typ === OPERATOR && op_symbol(nodes[i-1]) === :(:)
                     # if add_trailing_comma  || nodes[i-1].typ === OPERATOR && nodes[i-1].val == ":"
                     materialise_trailing_comma!(fst, i)
                 end

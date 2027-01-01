@@ -16,21 +16,21 @@ import JuliaSyntax as JS
 
     @testset "source operator recovery" begin
         # JS v1 can represent source operators as Identifier leaves; recover
-        # the actual operator kind from the original source text.
+        # the actual operator from the original source text.
         _, state, node = parsed_node("a + b")
         op_indices = JF.source_operator_indices(node)
         op = JS.children(node)[only(op_indices)]
 
-        @test JF.source_op_kind_from_offset(state, op, 3) === JS.Kind("+")
-        @test JF.source_op_kind(state, node) === JS.Kind("+")
+        @test JF.source_op_from_offset(state, op, 3) === :+
+        @test JF.source_op(state, node) === JF.Op(:+, false)
 
         _, state, node = parsed_node("x .+ y")
         @test JF.source_operator_indices(node) == [3, 4]
-        @test JF.source_op_kind(state, node) === JS.Kind("+")
+        @test JF.source_op(state, node) === JF.Op(:+, true)
 
         _, state, node = parsed_node("x < y < z")
         @test JF.source_operator_indices(node) == [3, 7]
-        @test JF.source_op_kind(state, node) === JS.Kind("<")
+        @test JF.source_op(state, node) === JF.Op(:<, false)
     end
 
     @testset "source_unary_operator_index prefix $text" for text in (
@@ -64,16 +64,16 @@ import JuliaSyntax as JS
 
         @test JF.is_short_function_def(node)
         @test JF.source_operator_indices(node) == [3]
-        @test JF.source_op_kind(state, node) === JS.Kind("=")
+        @test JF.source_op(state, node) === JF.Op(:(=), false)
 
         # Compound assignments split the source operator across multiple child nodes.
         _, state, node = parsed_node("x += 1")
         @test JF.source_operator_indices(node) == [3, 4]
-        @test JF.source_op_kind(state, node) === JS.Kind("op=")
+        @test JF.source_op(state, node) === JF.Op(Symbol("op="), false)
 
         _, state, node = parsed_node("x .+= 1")
         @test JF.source_operator_indices(node) == [3, 4, 5]
-        @test JF.source_op_kind(state, node) === JS.Kind("op=")
+        @test JF.source_op(state, node) === JF.Op(Symbol("op="), true)
 
         # Long-form definitions must stay on the dedicated function-definition path.
         _, _, node = parsed_node("""

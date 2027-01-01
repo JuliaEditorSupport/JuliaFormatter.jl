@@ -18,7 +18,7 @@ export format,
 # The Julia syntax version we pass to JuliaSyntax.parseall. This should be kept
 # at the latest stable Julia release so that JuliaSyntax can parse all valid
 # syntax up to that version.
-const SUPPORTED_SYNTAX_VERSION = v"1.12"
+const SUPPORTED_SYNTAX_VERSION = v"1.14"
 
 abstract type AbstractStyle end
 options(style::AbstractStyle) = error("options not implemented for $(typeof(style))")

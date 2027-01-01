@@ -153,17 +153,34 @@ the same as `NotStandalone`.
 end
 
 """
-    Metadata(; op_kind = K"None", standalone_shortcircuit = NotStandalone, ...)
-    Metadata(op_kind::JuliaSyntax.Kind)
+    Op(sym::Symbol, dotted::Bool)
+
+An operator. `sym` is the operator without its dot (if any), and `dotted` says whether it is
+a broadcasted operator. For example:
+
+```
+a => b      Op(:(=>)         , false)
+a .+ b      Op(:+            , true)
+a .&& b     Op(:&&           , true)
+a += b      Op(Symbol("op=") , false)
+a .+= b     Op(Symbol("op=") , true)
+```
+"""
+struct Op
+    sym::Symbol
+    dotted::Bool
+end
+
+"""
+    Metadata(; op = nothing, standalone_shortcircuit = NotStandalone, ...)
     Metadata(md::Metadata; kwargs...)
 
-Extra information attached to an FST node. All fields have defaults (`K"None"`,
+Extra information attached to an FST node. All fields have defaults (`nothing`,
 `NotStandalone`, or `false`), so you only need to pass the fields you care about, e.g.
 
-    Metadata(; op_kind = K"=", is_short_form_function = true)
+    Metadata(; op = Op(:(=), false), is_short_form_function = true)
 
-The single-argument form `Metadata(k)` is short for `Metadata(; op_kind = k)`. The form
-`Metadata(md; kwargs...)` makes a copy of `md` with the given fields changed, e.g.
+The form `Metadata(md; kwargs...)` makes a copy of `md` with the given fields changed, e.g.
 
     Metadata(md; has_multiline_argument = true)
 
@@ -171,7 +188,9 @@ When adding a new field, give it a default value here and only update the call s
 need a non-default value.
 """
 Base.@kwdef struct Metadata
-    op_kind::JuliaSyntax.Kind = K"None"
+    # The operator that this node represents, e.g. `Op(:(=>), false)` for `a => b`, or
+    # `nothing` if the node isn't an operator or an operator expression.
+    op::Union{Nothing,Op} = nothing
     standalone_shortcircuit::ShortCircuitStandalone = NotStandalone
     # If the above is `Standalone`, this field indicates whether it should be expanded into
     # a full if-else statement if `short_circuit_to_if` is true. This mainly exists to catch
@@ -184,7 +203,6 @@ Base.@kwdef struct Metadata
     is_expandable_shortcircuit::Bool = false
 
     is_short_form_function::Bool = false
-    is_assignment::Bool = false
 
     # Indicates that this is a long-form function def that can be contracted to a short-form
     # one if needed.
@@ -228,8 +246,6 @@ Base.@kwdef struct Metadata
     # exactly what constructs permit trailing commas.
     is_macro_that_permits_trailing_comma::Bool = false
 end
-
-Metadata(op_kind::JuliaSyntax.Kind) = Metadata(; op_kind)
 
 function Metadata(md::Metadata; kwargs...)
     # Turn `md` into a NamedTuple of its fields, override the ones in `kwargs`, and
@@ -474,7 +490,7 @@ function is_macrostr(t::JuliaSyntax.GreenNode)::Bool
 end
 
 function contains_macrostr(t::JuliaSyntax.GreenNode)::Bool
-    if kind(t) in KSet"StringMacroName CmdMacroName"
+    if kind(t) in KSet"StrMacroName CmdMacroName"
         return true
     elseif kind(t) === "quote" && haschildren(t)
         return contains_macrostr(t[1])
@@ -668,7 +684,7 @@ function is_indent_nest(fst::FST)
     md = fst.metadata
     return (!isnothing(md) && (md::Metadata).is_short_form_function) ||
            is_assignment(fst) ||
-           op_kind(fst) in KSet"=> ->" ||
+           op_symbol(fst) in (:(=>), :->) ||
            (!isnothing(md) && (md::Metadata).standalone_shortcircuit === Standalone)
 end
 
@@ -854,7 +870,7 @@ function _callinfo(x::JuliaSyntax.GreenNode)
         args = count(n -> !JuliaSyntax.is_whitespace(n), children(x))
         nops = div(args - 1, 3)
         return nops, nops + 1
-    elseif k === K"op="
+    elseif has_split_operator(x)
         return 1, 2
     elseif JuliaSyntax.is_operator(x) && haschildren(x)
         args = count(n -> !JuliaSyntax.is_whitespace(n), children(x))
@@ -949,11 +965,9 @@ end
 
 function is_assignment(x::FST)
     if x.typ === Binary
-        if isnothing(x.metadata)
-            return false
-        else
-            return (x.metadata::Metadata).is_assignment
-        end
+        # This includes short-form function definitions such as `f(x) = x`, as well as dotted
+        # assignments such as `a .= b` and `a .+= b`, since `op_symbol` ignores the dot.
+        return op_symbol(x) in (:(=), :(:=), Symbol("op="))
     end
 
     if (
@@ -970,14 +984,9 @@ function is_assignment(x::FST)
 end
 
 function is_assignment(t::JuliaSyntax.GreenNode)
-    return JuliaSyntax.is_syntactic_assignment(t) && haschildren(t)
+    return kind(t) in KSet"= .= op= .op= :=" && haschildren(t)
 end
 is_assignment(::Nothing) = false
-
-function is_pairarrow(cst::JuliaSyntax.GreenNode)::Bool
-    op = get_op(cst)
-    isnothing(op) ? false : kind(op) === K"=>"
-end
 
 function is_function_or_macro_def(cst::JuliaSyntax.GreenNode)
     JuliaSyntax.is_leaf(cst) && return false
@@ -1033,7 +1042,7 @@ function should_allow_nesting_call_args(args, disallow_single_arg_nesting::Bool)
 end
 
 function is_binaryop_nestable(::AbstractStyle, cst::JuliaSyntax.GreenNode)
-    if (is_assignment(cst) || is_pairarrow(cst) || defines_function(cst)) &&
+    if (is_assignment(cst) || defines_function(cst)) &&
        haschildren(cst)
         childs = children(cst)
         idx = findlast(n -> !JuliaSyntax.is_whitespace(n), childs)::Int
@@ -1058,34 +1067,69 @@ function nest_rhs(cst::JuliaSyntax.GreenNode, style::AbstractStyle)::Bool
     false
 end
 
-function get_op(cst::JuliaSyntax.GreenNode)::Union{JuliaSyntax.GreenNode,Nothing}
-    if JuliaSyntax.is_operator(cst)
-        return cst
+"""
+    kind_to_symbol(k::JuliaSyntax.Kind)::Symbol
+
+Convert a kind to a Symbol with the same name, e.g. K"&&" to `:&&`.
+"""
+kind_to_symbol(k::JuliaSyntax.Kind)::Symbol = Symbol(string(k))
+
+"""
+    op_from_kind(k::JuliaSyntax.Kind)::Op
+
+Convert the kind of an operator node to an `Op`, e.g. K"&&" to `Op(:&&, false)`, and K".&&"
+to `Op(:&&, true)`.
+"""
+function op_from_kind(k::JuliaSyntax.Kind)::Op
+    # These are the only operators where JuliaSyntax has a separate kind for the dotted form.
+    return if k === K".="
+        Op(:(=), true)
+    elseif k === K".&&"
+        Op(:&&, true)
+    elseif k === K".||"
+        Op(:||, true)
+    elseif k === K".op="
+        Op(Symbol("op="), true)
+    else
+        Op(kind_to_symbol(k), false)
     end
-    if (
-        is_binary(cst) ||
-        kind(cst) in KSet"comparison dotcall call" ||
-        is_chain(cst) ||
-        unary_info(cst) !== nothing
-    ) && haschildren(cst)
-        for c in children(cst)
-            if kind(cst) === K"dotcall" && kind(c) === K"."
-                continue
-            elseif JuliaSyntax.is_operator(c) && !haschildren(c)
-                return c
-            end
-        end
-    end
-    return nothing
 end
 
-function op_kind(cst::JuliaSyntax.GreenNode)::JuliaSyntax.Kind
-    op = get_op(cst)
-    isnothing(op) ? K"None" : kind(op)
+"""
+    has_split_operator(cst::JuliaSyntax.GreenNode)::Bool
+
+Whether `cst` is a binary expression whose single operator is made up of several sibling
+nodes in the CST. For example, these are the non-whitespace children of each expression:
+
+    a += b      a, +, =, b
+    a .= b      a, ., =, b
+    a .&& b     a, ., &&, b
+    a .+= b     a, ., +, =, b
+
+The pieces have to be put back together, so that the FST has a single operator node (`+=`,
+`.=`, and so on).
+
+This doesn't include operators such as `a .+ b`. Those are K"dotcall" nodes, for which the
+dot is kept as a separate node in the FST.
+"""
+function has_split_operator(cst::JuliaSyntax.GreenNode)::Bool
+    return kind(cst) in KSet"op= .op= .= .&& .||"
 end
 
-function op_kind(fst::FST)::JuliaSyntax.Kind
-    return isnothing(fst.metadata) ? K"None" : (fst.metadata::Metadata).op_kind
+"""
+    op_symbol(op::Union{Nothing,Op})::Union{Nothing,Symbol}
+    op_symbol(fst::FST)::Union{Nothing,Symbol}
+
+Return the symbol of an operator, or of the operator stored in the metadata of `fst`. For
+example, this is `:(=>)` for the FST of `a => b`. Returns `nothing` if there is no operator.
+
+Note that this does not tell you whether the operator is dotted: `a .=> b` also gives
+`:(=>)`.
+"""
+op_symbol(::Nothing)::Nothing = nothing
+op_symbol(op::Op)::Symbol = op.sym
+function op_symbol(fst::FST)::Union{Nothing,Symbol}
+    return isnothing(fst.metadata) ? nothing : op_symbol((fst.metadata::Metadata).op)
 end
 
 """
@@ -1175,19 +1219,19 @@ function eq_to_in_normalization!(fst::FST, always_for_in::Bool, for_in_replaceme
         if always_for_in
             op.val = for_in_replacement
             op.len = textwidth(op.val)
-        elseif op.val == "=" && op_kind(fst[end]) !== K":"
+        elseif op.val == "=" && op_symbol(fst[end]) !== :(:)
             op.val = "in"
             op.len = textwidth(op.val)
-        elseif op.val == "in" && op_kind(fst[end]) === K":"
+        elseif op.val == "in" && op_symbol(fst[end]) === :(:)
             op.val = "="
             op.len = textwidth(op.val)
         end
         fst.len += op.len - old_op_len
         if !isnothing(fst.metadata)
             metadata = fst.metadata::Metadata
-            opkind = JuliaSyntax.Kind(op.val)
-            fst.metadata =
-                Metadata(metadata; op_kind = opkind, is_assignment = opkind === K"=")
+            # `op.val` is one of `=`, `in` or `∈`, which can't be dotted in a `for` loop.
+            new_op = Op(Symbol(op.val), false)
+            fst.metadata = Metadata(metadata; op = new_op)
         end
     elseif fst.typ === Block || fst.typ === Brackets || fst.typ === Filter
         past_if = false
