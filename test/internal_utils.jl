@@ -46,15 +46,19 @@ import JuliaSyntax as JS
     end
 
     @testset "source_unary_operator_index postfix $text" for text in (
-        "y...",
         "y'",
         "x'ᵀ",
-        "(y)...",
         "[1, 2]'",
     )
         _, state, node = parsed_node(text)
         @test JF.source_unary_operator_index(false, node, state) ==
               length(JS.children(node))
+    end
+
+    # `...` isn't an operator
+    @testset "source_unary_operator_index splat $text" for text in ("y...", "(y)...")
+        _, state, node = parsed_node(text)
+        @test JF.source_unary_operator_index(false, node, state) === nothing
     end
 
     @testset "short-form function utilities" begin
@@ -176,10 +180,7 @@ end
         # Postfix operators
         @test JF.unary_info(p("x'")) === false
         @test JF.unary_info(p("x'ᵀ")) === false
-        @test JF.unary_info(p("x'...")) === false
         @test JF.unary_info(p("[1,2]'")) === false
-        @test JF.unary_info(p("x...")) === false
-        @test JF.unary_info(p("[1,2]...")) === false
         # Things that aren't unaries at all
         @test JF.unary_info(p("+")) === nothing
         @test JF.unary_info(p("<:")) === nothing
@@ -190,6 +191,9 @@ end
         @test JF.unary_info(p("x.y")) === nothing
         @test JF.unary_info(p("+(x, y)")) === nothing
         @test JF.unary_info(p("string(x)")) === nothing
+        @test JF.unary_info(p("x...")) === nothing
+        @test JF.unary_info(p("x'...")) === nothing
+        @test JF.unary_info(p("[1,2]...")) === nothing
     end
 
     @testset "first_nonws_leaf_and_offset" begin
