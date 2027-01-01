@@ -56,6 +56,9 @@ end
 Return the operator that the leaf node `cst` represents, e.g. `:+`, using the source text at
 `offset` if necessary. Returns `nothing` if `cst` cannot be an operator.
 
+This returns a Symbol rather than an `Op`, because the dot in a dotted operator is a separate
+leaf node. That means we can't tell from `cst` alone whether the operator is dotted.
+
 Callers must already know that `cst` is in an operator position, for example because its
 index came from `source_operator_indices`. This function can't check that by itself: if
 `cst` is an ordinary identifier such as `foo`, it will return `:foo`.
@@ -273,11 +276,11 @@ function source_operator_indices(cst::JuliaSyntax.GreenNode)
     nonws_args == 0 &&
         error("no non-whitespace children found for operator node; should not happen")
 
-    if kind(cst) === K"op="
-        # 4 args for `x += y`, 5 args for `x .+= y` (the dot is preserved as a
-        # flag in JuliaSyntax but the kind is the same).
-        (nonws_args == 4 || nonws_args == 5) ||
-            error("unexpected number of args for op= node", nonws_args, cst)
+    if has_split_operator(cst)
+        # 5 args for `x .+= y`; 4 args for everything else, e.g. `x += y` or `x .= y`.
+        expected_args = kind(cst) === K".op=" ? 5 : 4
+        nonws_args == expected_args ||
+            error("unexpected number of args for split operator node", nonws_args, cst)
         return args[2:(end-1)]
     elseif kind(cst) === K"comparison"
         # `x < y < z < ... < w` has `2n - 1` args where `n >= 2`.
@@ -327,32 +330,33 @@ function source_operator_indices(cst::JuliaSyntax.GreenNode)
 end
 
 """
-    source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
+    source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Op}
 
 Return the top-level operator of the expression `cst`, or `nothing` if `cst` is not itself an
 operator expression. This does not look inside the operands. `s.offset` must be at the start
 of `cst`. For example:
 
-    a => b      returns :(=>)
-    a && b      returns :&&
-    a .+ b      returns :+     (the dot is not included)
-    a += b      returns Symbol("op=")
-    a + b * c   returns :+     (`b * c` is a nested expression)
-    a < b <= c  returns :<     (the first one, if there are several)
+    a => b      returns Op(:(=>), false)
+    a && b      returns Op(:&&, false)
+    a .+ b      returns Op(:+, true)
+    a += b      returns Op(Symbol("op="), false)
+    a + b * c   returns Op(:+, false)   (`b * c` is a nested expression)
+    a < b <= c  returns Op(:<, false)   (the first one, if there are several)
     f(a + b)    returns nothing
 """
-function source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
+function source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Op}
     # Some operators have their own kind of node (e.g. `a && b` is a K"&&" node), in which
     # case we don't need to look at the source.
-    JuliaSyntax.is_operator(cst) && return kind_to_symbol(kind(cst))
+    JuliaSyntax.is_operator(cst) && return op_from_kind(kind(cst))
 
+    is_dotcall = kind(cst) === K"dotcall"
     childs = children(cst)
     for i in source_operator_indices(cst)
         c = childs[i]
         offset = Int(s.offset) + sum(span, childs[1:(i-1)]; init = 0)
-        op = source_op_from_offset(s, c, offset)
-        if !isnothing(op) && !(kind(cst) === K"dotcall" && op === :.)
-            return op
+        sym = source_op_from_offset(s, c, offset)
+        if !isnothing(sym) && !(is_dotcall && sym === :.)
+            return Op(sym, is_dotcall)
         end
     end
     return nothing
@@ -706,7 +710,7 @@ function p_operator(
     val = getsrcval(s.doc, (s.offset):(s.offset+span(cst)-1))
     s.offset += span(cst)
     t = FST(OPERATOR, loc[2], loc[1], loc[1], val)
-    t.metadata = Metadata(kind_to_symbol(kind(cst)))
+    t.metadata = Metadata(; op = op_from_kind(kind(cst)))
     return t
 end
 
@@ -3290,13 +3294,14 @@ function p_binaryopcall(
     end
 
     op = source_op(s, cst)
+    op_sym = op_symbol(op)
     lhs_idx = findfirst(n -> !JuliaSyntax.is_whitespace(n), childs)
     rhs_idx = findlast(n -> !JuliaSyntax.is_whitespace(n), childs)
 
     # Intercept piped function calls and construct a normal function call FST instead. NOTE:
     # If overloading `p_binaryopcall` for a custom style you will have to make sure to
     # include this logic!
-    if op === :|> &&
+    if op_sym === :|> &&
        s.opts.pipe_to_function_call &&
        can_transform_syntax(s, false) &&
        rhs_idx !== nothing
@@ -3312,7 +3317,7 @@ function p_binaryopcall(
         end
     end
 
-    nonest = ctx.nonest || op === :(:)
+    nonest = ctx.nonest || op_sym === :(:)
 
     # When `s.opts.preserve_single_line_blocks` is true, it's still possible that it might
     # nest if the block has multiple lines - but that's determined at the nesting stage
@@ -3322,7 +3327,7 @@ function p_binaryopcall(
         t.nest_behavior = AlwaysNest
     end
     nest = (is_binaryop_nestable(style, cst) && !nonest) || nrhs
-    if op === :(=>) && haschildren(cst)
+    if op_sym === :(=>) && haschildren(cst)
         if !isnothing(rhs_idx) && is_str_or_cmd(childs[rhs_idx])
             nest = false
         end
@@ -3343,7 +3348,7 @@ function p_binaryopcall(
         nothing
     end
 
-    is_shortcircuit = op in (:||, :&&)
+    is_shortcircuit = op_sym in (:||, :&&)
     # Check if expression is a standalone short-circuit (see `ShortCircuitStandalone`). If
     # it is, this does two things: first it causes the indentation to be increased for
     # subsequent lines -- for example
@@ -3381,10 +3386,12 @@ function p_binaryopcall(
         is_expandable_shortcircuit = standalone_shortcircuit === Standalone &&
                                      can_transform_syntax(s, true),
         is_short_form_function = is_expandable_short_func,
-        is_assignment = is_assignment(cst) || defines_function(cst),
     )
 
-    has_dot = kind(cst) === K"dotcall"
+    # This is true for expressions like `a .+ b`, but NOT for `a .= b`, `a .&& b`, `a .|| b`, or
+    # `a .+= b`, which are dotted but have their own kinds of nodes. So this is not the same as
+    # `op.dotted`.
+    is_dotcall = kind(cst) === K"dotcall"
 
     ### Decide whether the binary operator should be printed with whitespace around it.
 
@@ -3423,9 +3430,9 @@ function p_binaryopcall(
     # this).
     force_whitespace = false
     force_no_whitespace = ctx.force_no_binop_whitespace
-    if op in (:(:), :(::))
+    if op_sym in (:(:), :(::))
         force_no_whitespace = true
-    elseif op === :$
+    elseif op_sym === :$
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/375
         # Need to respect user's whitespace preference, otherwise there's potential to
         # change semantics
@@ -3434,11 +3441,11 @@ function p_binaryopcall(
         else
             force_no_whitespace = true
         end
-    elseif is_short_func && op === :(=)
+    elseif is_short_func && op_sym === :(=)
         force_whitespace = true
     elseif kind(cst) === K"comparison"
         force_no_whitespace = false
-    elseif ctx.from_typedef && op in (:<:, :>:)
+    elseif ctx.from_typedef && op_sym in (:<:, :>:)
         if s.opts.whitespace_typedefs
             force_whitespace = true
         else
@@ -3457,15 +3464,18 @@ function p_binaryopcall(
     # `force_whitespace` takes precedence over `force_no_whitespace` if both are true.
     emit_whitespace_around_binop = if force_whitespace
         true
-    elseif has_dot
+    elseif is_dotcall
+        # TODO(penelopeysm): This is done for backwards compatibility but it is pretty
+        # weird, because it means that we always emit spaces around `a.+b` whereas `a.=b`
+        # depends on what the user wrote.
         true
-    elseif op in (:in, :isa)
+    elseif op_sym in (:in, :isa)
         # Avoid `x in y` -> `xiny`, even in contexts where `force_no_whitespace` is true
         # (e.g. `s[x in y]`)
         true
     elseif force_no_whitespace
         false
-    elseif style isa BlueStyle && !(op in (:^, ://))
+    elseif style isa BlueStyle && !(op_sym in (:^, ://))
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/1262
         #
         # `$` is left alone because infix `$` is mostly used as a name separator,
@@ -3492,10 +3502,10 @@ function p_binaryopcall(
                 off += span(c)
             end
         end
-        # For `op=` the operator is split over several tokens (e.g. `+` and `=`), which are
+        # Some operators are split over several tokens (e.g. `+` and `=` in `+=`), which are
         # emitted as a single unit; treat them as one token. Everywhere else each entry in
         # `op_indices` is a separate operator (e.g. the two `+` in the chain `a + b + c`).
-        op_ranges = if kind(cst) === K"op="
+        op_ranges = if has_split_operator(cst)
             [first(op_indices):last(op_indices)]
         else
             [i:i for i in op_indices]
@@ -3527,7 +3537,7 @@ function p_binaryopcall(
     end
     # = end whitespace deciding code
 
-    from_colon = ctx.from_colon || op === :(:)
+    from_colon = ctx.from_colon || op_sym === :(:)
 
     after_op = false
     skip_until = 0
@@ -3535,7 +3545,7 @@ function p_binaryopcall(
         i <= skip_until && continue
 
         # Determine whether we can separate kwargs with a semicolon.
-        can_separate_kwargs = if op === :(::)
+        can_separate_kwargs = if op_sym === :(::)
             # Pass through to children, since `::` might be used in function definitions.
             ctx.can_separate_kwargs
         elseif is_short_func && i === lhs_of_short_func_idx
@@ -3546,13 +3556,13 @@ function p_binaryopcall(
             true
         end
 
-        if kind(cst) === K"op=" && i == first(op_indices)
+        if has_split_operator(cst) && i == first(op_indices)
             loc = cursor_loc(s)
             op_span = sum(span, childs[first(op_indices):last(op_indices)]; init = 0)
             val = getsrcval(s.doc, (s.offset):(s.offset+op_span-1))
             s.offset += op_span
             n = FST(OPERATOR, loc[2], loc[1], loc[1], val)
-            n.metadata = Metadata(Symbol("op="))
+            n.metadata = Metadata(; op)
             if emit_whitespace_around_binop && i > 1
                 add_node!(t, Whitespace(1), s)
             end
@@ -3569,7 +3579,10 @@ function p_binaryopcall(
             continue
         end
 
-        child_standalone = if !(kind(c) in KSet"|| &&" && kind_to_symbol(kind(c)) !== op)
+        child_standalone = if !(
+            kind(c) in KSet"|| && .|| .&&" &&
+            op_symbol(op_from_kind(kind(c))) !== op_sym
+        )
             standalone_binary_circuit
         elseif is_short_func && i == rhs_idx && standalone_binary_circuit === Standalone
             # When `f() = a && b` is rewritten as a long-form function, `a && b` becomes a
@@ -3599,7 +3612,8 @@ function p_binaryopcall(
         is_op = i in op_indices && is_source_operator(s, c, offset)
         if is_op && n.typ === IDENTIFIER
             n.typ = OPERATOR
-            n.metadata = Metadata(source_op_from_offset(s, c, offset)::Symbol)
+            sym = source_op_from_offset(s, c, offset)::Symbol
+            n.metadata = Metadata(; op = Op(sym, is_dotcall))
         end
         if is_dot && haschildren(c) && length(children(c)) == 2
             # [.]
@@ -3652,7 +3666,7 @@ function p_binaryopcall(
         elseif JuliaSyntax.is_whitespace(c)
             add_node!(t, n, s; join_lines = true)
         else
-            if (op === :(:) && is_opcall(c) && !(kind(c) in KSet"parens ."))
+            if (op_sym === :(:) && is_opcall(c) && !(kind(c) in KSet"parens ."))
                 # Add parentheses around expressions on either side of a range. We manually
                 # exclude field access to avoid parenthesising e.g. [1:a.b] -> [1:(a.b)].
                 # TODO(penelopeysm): Add a config option for this parenthesisation (false
@@ -3700,9 +3714,9 @@ function p_binaryopcall(
     end
 
     if nest && (
-        kind(cst) === K"op=" ||
+        has_split_operator(cst) ||
         length(op_indices) == 1 ||
-        (length(op_indices) == 2 && has_dot)
+        (length(op_indices) == 2 && is_dotcall)
     )
         # for indent, will be converted to `indent` if needed
         insert!(t.nodes::Vector{FST}, length(t.nodes::Vector{FST}), Placeholder(0))
@@ -3835,7 +3849,7 @@ function p_unaryopcall(
 
     childs = children(cst)
     op_idx = source_unary_operator_index(is_prefix, cst, s)
-    t.metadata = Metadata(source_op(s, cst))
+    t.metadata = Metadata(; op = source_op(s, cst))
 
     for (i, c) in enumerate(childs)
         offset = s.offset
@@ -3845,7 +3859,8 @@ function p_unaryopcall(
         n = pretty(style, c, s, ctx, lineage)
         if i == op_idx && n.typ === IDENTIFIER
             n.typ = OPERATOR
-            n.metadata = Metadata(source_op_from_offset(s, c, offset)::Symbol)
+            sym = source_op_from_offset(s, c, offset)::Symbol
+            n.metadata = Metadata(; op = Op(sym, kind(cst) === K"dotcall"))
         end
         add_node!(t, n, s; join_lines = true)
     end

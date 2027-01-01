@@ -313,7 +313,7 @@ function _is_for_tuple_binding_lhs(
     end
 
     metadata = lineage[end-1][2]
-    return metadata isa Metadata && metadata.op in (:in, :∈)
+    return metadata isa Metadata && op_symbol(metadata.op) in (:in, :∈)
 end
 
 function find_optimal_nest_placeholders(
@@ -365,9 +365,7 @@ function find_optimal_nest_placeholders(
         end
     elseif (fst.typ === Binary || fst.typ === Chain || fst.typ === Comparison)
         # Special handling for assignments - don't break LHS
-        if fst.typ === Binary &&
-           !isnothing(fst.metadata) &&
-           (fst.metadata::Metadata).is_assignment
+        if fst.typ === Binary && is_assignment(fst)
             # For assignments, find the operator position
             # Assignment structure: LHS placeholder op placeholder RHS
             # We want to avoid breaking before the operator
