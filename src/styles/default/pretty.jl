@@ -3421,6 +3421,16 @@ function p_binaryopcall(
             user_wrote_whitespace = true
         end
     end
+    # 4. or the whitespace is inside the operator node. JuliaSyntax v2 does this for dotted
+    #    operators in comparisons: in `a .<b<c`, the space before `.<` is the first child of
+    #    the K"." node, i.e. [.](ws, ., <).
+    for i in op_indices
+        c = childs[i]
+        if haschildren(c) && any(Shims.is_really_whitespace, children(c))
+            user_wrote_whitespace = true
+            break
+        end
+    end
 
     # JuliaFormatter generally respects the user's choice of whitespace, except in some
     # cases. We use these flags to decide whether to override it in either direction.
@@ -3615,10 +3625,13 @@ function p_binaryopcall(
             sym = source_op_from_offset(s, c, offset)::Symbol
             n.metadata = Metadata(; op = Op(sym, is_dotcall))
         end
-        if is_dot && haschildren(c) && length(children(c)) == 2
-            # [.]
-            #   .
-            #   <=
+        if is_dot && haschildren(c) && i in op_indices
+            # `c` is a dotted operator in a comparison, e.g. either `.<` in `a .< b .< c`.
+            # Its children are an optional Whitespace, then `.`, then `<`.
+            #
+            # `i in op_indices` is needed to disambiguate dotted operators from operands
+            # that also happen to have dots, e.g. `a.b` in `a.b + c`, or `.+` in `x = .+`.
+            # Those shouldn't get spaces around them.
             ns = is_dot || emit_whitespace_around_binop
 
             # Add whitespace before the operator, unless it's a dot in a dotted operator
