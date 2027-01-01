@@ -153,17 +153,34 @@ the same as `NotStandalone`.
 end
 
 """
+    Op(sym::Symbol, dotted::Bool)
+
+An operator. `sym` is the operator without its dot (if any), and `dotted` says whether it is
+a broadcasted operator. For example:
+
+```
+a => b      Op(:(=>)         , false)
+a .+ b      Op(:+            , true)
+a .&& b     Op(:&&           , true)
+a += b      Op(Symbol("op=") , false)
+a .+= b     Op(Symbol("op=") , true)
+```
+"""
+struct Op
+    sym::Symbol
+    dotted::Bool
+end
+
+"""
     Metadata(; op = nothing, standalone_shortcircuit = NotStandalone, ...)
-    Metadata(op::Union{Nothing,Symbol})
     Metadata(md::Metadata; kwargs...)
 
 Extra information attached to an FST node. All fields have defaults (`nothing`,
 `NotStandalone`, or `false`), so you only need to pass the fields you care about, e.g.
 
-    Metadata(; op = :(=), is_short_form_function = true)
+    Metadata(; op = Op(:(=), false), is_short_form_function = true)
 
-The single-argument form `Metadata(op)` is short for `Metadata(; op = op)`. The form
-`Metadata(md; kwargs...)` makes a copy of `md` with the given fields changed, e.g.
+The form `Metadata(md; kwargs...)` makes a copy of `md` with the given fields changed, e.g.
 
     Metadata(md; has_multiline_argument = true)
 
@@ -171,11 +188,9 @@ When adding a new field, give it a default value here and only update the call s
 need a non-default value.
 """
 Base.@kwdef struct Metadata
-    # The operator that this node represents, e.g. `:(=>)` for `a => b`, or `nothing` if the
-    # node isn't an operator or an operator expression. This is a Symbol rather than a
-    # JuliaSyntax.Kind because JuliaSyntax v2 does not have a separate kind for most
-    # operators (there is no K"=>", for example).
-    op::Union{Nothing,Symbol} = nothing
+    # The operator that this node represents, e.g. `Op(:(=>), false)` for `a => b`, or
+    # `nothing` if the node isn't an operator or an operator expression.
+    op::Union{Nothing,Op} = nothing
     standalone_shortcircuit::ShortCircuitStandalone = NotStandalone
     # If the above is `Standalone`, this field indicates whether it should be expanded into
     # a full if-else statement if `short_circuit_to_if` is true. This mainly exists to catch
@@ -232,8 +247,6 @@ Base.@kwdef struct Metadata
     # exactly what constructs permit trailing commas.
     is_macro_that_permits_trailing_comma::Bool = false
 end
-
-Metadata(op::Union{Nothing,Symbol}) = Metadata(; op)
 
 function Metadata(md::Metadata; kwargs...)
     # Turn `md` into a NamedTuple of its fields, override the ones in `kwargs`, and
@@ -1065,13 +1078,40 @@ Convert a kind to a Symbol with the same name, e.g. K"&&" to `:&&`.
 kind_to_symbol(k::JuliaSyntax.Kind)::Symbol = Symbol(string(k))
 
 """
+    op_from_kind(k::JuliaSyntax.Kind)::Op
+
+Convert the kind of an operator node to an `Op`, e.g. K"&&" to `Op(:&&, false)`, and K".&&"
+to `Op(:&&, true)`.
+"""
+function op_from_kind(k::JuliaSyntax.Kind)::Op
+    # These are the only operators where JuliaSyntax has a separate kind for the dotted form.
+    return if k === K".="
+        Op(:(=), true)
+    elseif k === K".&&"
+        Op(:&&, true)
+    elseif k === K".||"
+        Op(:||, true)
+    elseif k === K".op="
+        Op(Symbol("op="), true)
+    else
+        Op(kind_to_symbol(k), false)
+    end
+end
+
+"""
+    op_symbol(op::Union{Nothing,Op})::Union{Nothing,Symbol}
     op_symbol(fst::FST)::Union{Nothing,Symbol}
 
-Return the operator stored in the metadata of `fst`, e.g. `:(=>)` for the FST of `a => b`,
-or `nothing` if there isn't one.
+Return the symbol of an operator, or of the operator stored in the metadata of `fst`. For
+example, this is `:(=>)` for the FST of `a => b`. Returns `nothing` if there is no operator.
+
+Note that this does not tell you whether the operator is dotted: `a .=> b` also gives
+`:(=>)`.
 """
+op_symbol(::Nothing)::Nothing = nothing
+op_symbol(op::Op)::Symbol = op.sym
 function op_symbol(fst::FST)::Union{Nothing,Symbol}
-    return isnothing(fst.metadata) ? nothing : (fst.metadata::Metadata).op
+    return isnothing(fst.metadata) ? nothing : op_symbol((fst.metadata::Metadata).op)
 end
 
 """
@@ -1171,9 +1211,10 @@ function eq_to_in_normalization!(fst::FST, always_for_in::Bool, for_in_replaceme
         fst.len += op.len - old_op_len
         if !isnothing(fst.metadata)
             metadata = fst.metadata::Metadata
-            new_op = Symbol(op.val)
+            # `op.val` is one of `=`, `in` or `∈`, which can't be dotted in a `for` loop.
+            new_op = Op(Symbol(op.val), false)
             fst.metadata =
-                Metadata(metadata; op = new_op, is_assignment = new_op === :(=))
+                Metadata(metadata; op = new_op, is_assignment = op_symbol(new_op) === :(=))
         end
     elseif fst.typ === Block || fst.typ === Brackets || fst.typ === Filter
         past_if = false

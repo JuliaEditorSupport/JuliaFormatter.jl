@@ -112,7 +112,7 @@ function import_to_usings(fst::FST, s::State)
 
         add_node!(use, n, s; join_lines = true)
         colon = FST(OPERATOR, -1, sl, el, ":")
-        colon.metadata = Metadata(:(::))
+        colon.metadata = Metadata(; op = Op(:(::), false))
         add_node!(use, colon, s; join_lines = true)
         add_node!(use, Whitespace(1), s)
         add_node!(use, n[end], s; join_lines = true)
@@ -141,7 +141,7 @@ function annotate_typefields_with_any!(fst::FST, s::State)
             add_node!(nn, n, s)
             line_offset = n.line_offset + length(n)
             op = FST(OPERATOR, line_offset, n.startline, n.endline, "::")
-            op.metadata = Metadata(:(::))
+            op.metadata = Metadata(; op = Op(:(::), false))
             add_node!(nn, op, s; join_lines = true)
             line_offset += 2
             add_node!(
@@ -370,13 +370,13 @@ function long_to_short_function_def!(fst::FST, s::State)
     end
 
     funcdef = FST(Binary, fst.indent)
-    funcdef.metadata = Metadata(; op = :(=), is_short_form_function = true)
+    funcdef.metadata = Metadata(; op = Op(:(=), false), is_short_form_function = true)
     kw = (join_lines = true, override_join_lines_based_on_source = true)
 
     add_node!(funcdef, lhs, s; kw...)
     add_node!(funcdef, Whitespace(1), s; kw...)
     op = FST(OPERATOR, 0, 0, 0, "=")
-    op.metadata = Metadata(:(=))
+    op.metadata = Metadata(; op = Op(:(=), false))
     add_node!(funcdef, op, s; kw...)
     add_node!(funcdef, Placeholder(1), s; kw...)
     add_node!(funcdef, Placeholder(0), s; kw...)

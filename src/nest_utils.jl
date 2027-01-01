@@ -313,7 +313,7 @@ function _is_for_tuple_binding_lhs(
     end
 
     metadata = lineage[end-1][2]
-    return metadata isa Metadata && metadata.op in (:in, :∈)
+    return metadata isa Metadata && op_symbol(metadata.op) in (:in, :∈)
 end
 
 function find_optimal_nest_placeholders(
