@@ -51,16 +51,17 @@ function newctx(s::PrettyContext; kwargs...)
 end
 
 """
-    source_op_kind_from_offset(s, cst, offset)::Union{Nothing,JuliaSyntax.Kind}
+    source_op_from_offset(s, cst, offset)::Union{Nothing,Symbol}
 
-Return the operator kind of `cst`, using the source text at `offset` if necessary to help
-determine this. If `cst` is not an operator, returns `nothing`.
+Return the operator that the leaf node `cst` represents, e.g. `:+`, using the source text at
+`offset` if necessary. Returns `nothing` if `cst` cannot be an operator.
 
-Note that this function may still return a K"Identifier"! This is because Julia allows some
-weird postfix operators. See the comments in the function for more info.
+Callers must already know that `cst` is in an operator position, for example because its
+index came from `source_operator_indices`. This function can't check that by itself: if
+`cst` is an ordinary identifier such as `foo`, it will return `:foo`.
 
-The check against the source is needed because JuliaSyntax v1 can encode source operators as
-Identifier leaves in call forms. For example:
+Reading the source is needed because JuliaSyntax encodes source operators as Identifier
+leaves in call forms. For example:
 
 ```julia
 julia> JuliaSyntax.parseall(JuliaSyntax.GreenNode, "+y")
@@ -72,43 +73,20 @@ julia> JuliaSyntax.parseall(JuliaSyntax.GreenNode, "+y")
 
 See https://github.com/JuliaLang/JuliaSyntax.jl/issues/548 for more information.
 """
-function source_op_kind_from_offset(s::State, cst::JuliaSyntax.GreenNode, offset::Integer)
-    return if JuliaSyntax.is_operator(cst) && !haschildren(cst)
+function source_op_from_offset(
+    s::State,
+    cst::JuliaSyntax.GreenNode,
+    offset::Integer,
+)::Union{Nothing,Symbol}
+    return if haschildren(cst)
+        nothing
+    elseif JuliaSyntax.is_operator(cst)
         # Already have the right kind stored in the GreenNode
-        kind(cst)
-    elseif kind(cst) === K"Identifier" && !haschildren(cst)
-        # The operator was reduced to an Identifier (this happens in JuliaSyntax v1).
-        # Attempt to recover the original kind from the source.
-        span(cst) == 0 && return nothing
-        source_text = getsrcval(s.doc, offset:(offset+span(cst)-1))
-        # Parse the source text and check whether it's a valid operator.
-        k = Shims.kind_from_string(source_text)
-        return if k === nothing
-            # There are some operators for which JuliaSyntax does not actually have a
-            # dedicated kind. For example, `a'ᵀ` is a postfix operator `'ᵀ`, and
-            # JuliaSyntax.is_postfix_op_call will correctly return true. Specifically, the '
-            # postfix operator can be followed by any Unicode modifier:
-            # https://github.com/JuliaLang/julia/pull/37247
-            #
-            # However, the operator is stored as Identifier and there is no Kind for "'ᵀ".
-            # We handle such instances here. Thankfully, Base gives us a function (albeit
-            # unexported) to detect these. If this function returns K"Identifier", then we
-            # know that it's one of these odd postfix operators.
-            if kind(cst) === K"Identifier" && Base.ispostfixoperator(source_text)
-                K"Identifier"
-            else
-                nothing
-            end
-        elseif JuliaSyntax.is_operator(k)
-            # This is the happy path. It's hit for things like e.g. "+x".
-            k
-        else
-            # There are a lot of Identifiers which can be parsed as kinds, but aren't
-            # operators. For example, the `string` in `string(x)` will be converted to
-            # K"string" here, which is totally not what we want. Hence we return
-            # nothing.
-            nothing
-        end
+        kind_to_symbol(kind(cst))
+    elseif kind(cst) === K"Identifier" && span(cst) > 0
+        # The operator was reduced to an Identifier, so read it from the source. This also
+        # covers operators with a suffix, such as the postfix operator `'ᵀ` in `a'ᵀ`.
+        Symbol(getsrcval(s.doc, offset:(offset+span(cst)-1)))
     else
         # Can't be an operator at all
         nothing
@@ -248,9 +226,10 @@ function first_nonempty_leaf(fst::FST)::Union{Nothing,FST}
     return nothing
 end
 
+# As with `source_op_from_offset`, `cst` must already be known to be in an operator position.
 function is_source_operator(s::State, cst::JuliaSyntax.GreenNode, offset::Integer)
     # TODO(penelopeysm): do we need to check JuliaSyntax.is_operator as well?
-    !isnothing(source_op_kind_from_offset(s, cst, offset))
+    !isnothing(source_op_from_offset(s, cst, offset))
 end
 
 function source_unary_operator_index(is_prefix::Bool, cst::JuliaSyntax.GreenNode, s::State)
@@ -346,20 +325,32 @@ function source_operator_indices(cst::JuliaSyntax.GreenNode)
     return Int[]
 end
 
-function source_op_kind(s::State, cst::JuliaSyntax.GreenNode)
-    opkind = op_kind(cst)
-    opkind !== K"None" && opkind !== K"Identifier" && return opkind
+"""
+    source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
+
+Return the operator used in the expression `cst`, or `nothing` if there isn't one. `s.offset`
+must be at the start of `cst`. For example:
+
+    a => b      returns :(=>)
+    a && b      returns :&&
+    a .+ b      returns :+     (the dot is not included)
+    a += b      returns Symbol("op=")
+"""
+function source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
+    # Some operators have their own kind of node (e.g. `a && b` is a K"&&" node), in which
+    # case we don't need to look at the source.
+    JuliaSyntax.is_operator(cst) && return kind_to_symbol(kind(cst))
 
     childs = children(cst)
     for i in source_operator_indices(cst)
         c = childs[i]
         offset = Int(s.offset) + sum(span, childs[1:(i-1)]; init = 0)
-        k = source_op_kind_from_offset(s, c, offset)
-        if !isnothing(k) && !(kind(cst) === K"dotcall" && k === K".")
-            return k
+        op = source_op_from_offset(s, c, offset)
+        if !isnothing(op) && !(kind(cst) === K"dotcall" && op === :.)
+            return op
         end
     end
-    return opkind
+    return nothing
 end
 
 function do_block_index(childs::Vector{JuliaSyntax.GreenNode{T}}) where {T}
@@ -712,7 +703,7 @@ function p_operator(
     val = getsrcval(s.doc, (s.offset):(s.offset+span(cst)-1))
     s.offset += span(cst)
     t = FST(OPERATOR, loc[2], loc[1], loc[1], val)
-    t.metadata = Metadata(kind(cst))
+    t.metadata = Metadata(kind_to_symbol(kind(cst)))
     return t
 end
 
@@ -1196,7 +1187,6 @@ function apply_trailing_comma_flag!(t::FST, cst::JuliaSyntax.GreenNode, childs)
         )
     t.metadata = Metadata(
         something(t.metadata, Metadata());
-        op_kind = kind(cst),
         is_macro_that_permits_trailing_comma = allows_trailing_comma,
     )
     return t
@@ -1757,10 +1747,7 @@ function p_functiondef(
             add_node!(t, pretty(style, c, s, ctx, lineage), s; join_lines = true)
         end
     end
-    t.metadata = Metadata(;
-        op_kind = kind(cst),
-        is_contractable_function = can_transform_syntax(s, true),
-    )
+    t.metadata = Metadata(; is_contractable_function = can_transform_syntax(s, true))
     keep_single && (t.nest_behavior = NeverNest)
     t
 end
@@ -3320,14 +3307,14 @@ function p_binaryopcall(
         )
     end
 
-    opkind = source_op_kind(s, cst)
+    op = source_op(s, cst)
     lhs_idx = findfirst(n -> !JuliaSyntax.is_whitespace(n), childs)
     rhs_idx = findlast(n -> !JuliaSyntax.is_whitespace(n), childs)
 
     # Intercept piped function calls and construct a normal function call FST instead. NOTE:
     # If overloading `p_binaryopcall` for a custom style you will have to make sure to
     # include this logic!
-    if opkind === K"|>" &&
+    if op === :|> &&
        s.opts.pipe_to_function_call &&
        can_transform_syntax(s, false) &&
        rhs_idx !== nothing
@@ -3343,7 +3330,7 @@ function p_binaryopcall(
         end
     end
 
-    nonest = ctx.nonest || opkind === K":"
+    nonest = ctx.nonest || op === :(:)
 
     # When `s.opts.preserve_single_line_blocks` is true, it's still possible that it might
     # nest if the block has multiple lines - but that's determined at the nesting stage
@@ -3353,7 +3340,7 @@ function p_binaryopcall(
         t.nest_behavior = AlwaysNest
     end
     nest = (is_binaryop_nestable(style, cst) && !nonest) || nrhs
-    if opkind === K"=>" && haschildren(cst)
+    if op === :(=>) && haschildren(cst)
         if !isnothing(rhs_idx) && is_str_or_cmd(childs[rhs_idx])
             nest = false
         end
@@ -3374,7 +3361,7 @@ function p_binaryopcall(
         nothing
     end
 
-    is_shortcircuit = opkind in KSet"|| &&"
+    is_shortcircuit = op in (:||, :&&)
     # Check if expression is a standalone short-circuit (see `ShortCircuitStandalone`). If
     # it is, this does two things: first it causes the indentation to be increased for
     # subsequent lines -- for example
@@ -3407,7 +3394,7 @@ function p_binaryopcall(
 
     standalone_shortcircuit = is_shortcircuit ? standalone_binary_circuit : NotStandalone
     t.metadata = Metadata(;
-        op_kind = opkind,
+        op,
         standalone_shortcircuit,
         is_expandable_shortcircuit = standalone_shortcircuit === Standalone &&
                                      can_transform_syntax(s, true),
@@ -3454,9 +3441,9 @@ function p_binaryopcall(
     # this).
     force_whitespace = false
     force_no_whitespace = ctx.force_no_binop_whitespace
-    if opkind in KSet": ::"
+    if op in (:(:), :(::))
         force_no_whitespace = true
-    elseif opkind == K"$"
+    elseif op === :$
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/375
         # Need to respect user's whitespace preference, otherwise there's potential to
         # change semantics
@@ -3465,11 +3452,11 @@ function p_binaryopcall(
         else
             force_no_whitespace = true
         end
-    elseif is_short_func && opkind === K"="
+    elseif is_short_func && op === :(=)
         force_whitespace = true
     elseif kind(cst) === K"comparison"
         force_no_whitespace = false
-    elseif ctx.from_typedef && opkind in KSet"<: >:"
+    elseif ctx.from_typedef && op in (:<:, :>:)
         if s.opts.whitespace_typedefs
             force_whitespace = true
         else
@@ -3490,13 +3477,13 @@ function p_binaryopcall(
         true
     elseif has_dot
         true
-    elseif opkind in KSet"in isa"
+    elseif op in (:in, :isa)
         # Avoid `x in y` -> `xiny`, even in contexts where `force_no_whitespace` is true
         # (e.g. `s[x in y]`)
         true
     elseif force_no_whitespace
         false
-    elseif style isa BlueStyle && !(opkind in KSet"^ //")
+    elseif style isa BlueStyle && !(op in (:^, ://))
         # https://github.com/JuliaEditorSupport/JuliaFormatter.jl/issues/1262
         #
         # `$` is left alone because infix `$` is mostly used as a name separator,
@@ -3558,7 +3545,7 @@ function p_binaryopcall(
     end
     # = end whitespace deciding code
 
-    from_colon = ctx.from_colon || opkind === K":"
+    from_colon = ctx.from_colon || op === :(:)
 
     after_op = false
     skip_until = 0
@@ -3566,7 +3553,7 @@ function p_binaryopcall(
         i <= skip_until && continue
 
         # Determine whether we can separate kwargs with a semicolon.
-        can_separate_kwargs = if opkind === K"::"
+        can_separate_kwargs = if op === :(::)
             # Pass through to children, since `::` might be used in function definitions.
             ctx.can_separate_kwargs
         elseif is_short_func && i === lhs_of_short_func_idx
@@ -3583,7 +3570,7 @@ function p_binaryopcall(
             val = getsrcval(s.doc, (s.offset):(s.offset+op_span-1))
             s.offset += op_span
             n = FST(OPERATOR, loc[2], loc[1], loc[1], val)
-            n.metadata = Metadata(K"op=")
+            n.metadata = Metadata(Symbol("op="))
             if emit_whitespace_around_binop && i > 1
                 add_node!(t, Whitespace(1), s)
             end
@@ -3600,7 +3587,7 @@ function p_binaryopcall(
             continue
         end
 
-        child_standalone = if !(kind(c) in KSet"|| &&" && kind(c) !== opkind)
+        child_standalone = if !(kind(c) in KSet"|| &&" && kind_to_symbol(kind(c)) !== op)
             standalone_binary_circuit
         elseif is_short_func && i == rhs_idx && standalone_binary_circuit === Standalone
             # When `f() = a && b` is rewritten as a long-form function, `a && b` becomes a
@@ -3630,8 +3617,7 @@ function p_binaryopcall(
         is_op = i in op_indices && is_source_operator(s, c, offset)
         if is_op && n.typ === IDENTIFIER
             n.typ = OPERATOR
-            n.metadata =
-                Metadata(source_op_kind_from_offset(s, c, offset)::JuliaSyntax.Kind)
+            n.metadata = Metadata(source_op_from_offset(s, c, offset)::Symbol)
         end
         if is_dot && haschildren(c) && length(children(c)) == 2
             # [.]
@@ -3684,7 +3670,7 @@ function p_binaryopcall(
         elseif JuliaSyntax.is_whitespace(c)
             add_node!(t, n, s; join_lines = true)
         else
-            if (opkind === K":" && is_opcall(c) && !(kind(c) in KSet"parens ."))
+            if (op === :(:) && is_opcall(c) && !(kind(c) in KSet"parens ."))
                 # Add parentheses around expressions on either side of a range. We manually
                 # exclude field access to avoid parenthesising e.g. [1:a.b] -> [1:(a.b)].
                 # TODO(penelopeysm): Add a config option for this parenthesisation (false
@@ -3866,14 +3852,8 @@ function p_unaryopcall(
     end
 
     childs = children(cst)
-    first_idx = findfirst(n -> !JuliaSyntax.is_whitespace(n), childs)
     op_idx = source_unary_operator_index(is_prefix, cst, s)
-    if isnothing(op_idx)
-        op_idx = first_idx
-    end
-    opkind = isnothing(op_idx) ? op_kind(cst) : source_op_kind(s, cst)
-
-    t.metadata = Metadata(opkind)
+    t.metadata = Metadata(source_op(s, cst))
 
     for (i, c) in enumerate(childs)
         offset = s.offset
@@ -3882,11 +3862,8 @@ function p_unaryopcall(
         end
         n = pretty(style, c, s, ctx, lineage)
         if i == op_idx && n.typ === IDENTIFIER
-            k = source_op_kind_from_offset(s, c, offset)
-            if !isnothing(k)
-                n.typ = OPERATOR
-                n.metadata = Metadata(k)
-            end
+            n.typ = OPERATOR
+            n.metadata = Metadata(source_op_from_offset(s, c, offset)::Symbol)
         end
         add_node!(t, n, s; join_lines = true)
     end

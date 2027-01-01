@@ -490,8 +490,7 @@ run_nest(text::String, margin::Int) = run_nest(text, opts = Options(margin = mar
         s = JuliaFormatter.State(d, Options())
         g = JuliaSyntax.parseall(JuliaSyntax.GreenNode, text; version=JuliaFormatter.SUPPORTED_SYNTAX_VERSION)
         op = JuliaSyntax.children(only(JuliaSyntax.children(g)))[3]
-        @test JuliaFormatter.source_op_kind_from_offset(s, op, UInt32(3)) ===
-              JuliaSyntax.Kind("+")
+        @test JuliaFormatter.source_op_from_offset(s, op, UInt32(3)) === :+
 
         test_format("1 // 2 + 3^4", "1 // 2 + 3^4")
         test_format("1 // 2 + 3 ^ 4", "1 // 2 + 3 ^ 4")

@@ -999,7 +999,7 @@ function n_binaryopcall!(
             line_margin = s.line_offset
 
             # replace IN with all of precedence level 6
-            if (rhs.typ === Binary && !(op_kind(rhs) in KSet"in ::")) ||
+            if (rhs.typ === Binary && !(op_symbol(rhs) in (:in, :(::)))) ||
                rhs.typ === Unary && rhs[end].typ !== Brackets ||
                rhs.typ === Chain ||
                rhs.typ === Comparison ||
@@ -1067,7 +1067,7 @@ function n_binaryopcall!(
     # Since node 1 is the LHS, we start looking for the first placeholder from node 2
     # onwards.
     len_to_first_placeholder, found = length_to(fst, (PLACEHOLDER, NEWLINE); start = 2)
-    lhs_extra_margin_needed = if found && op_kind(fst) !== K"::"
+    lhs_extra_margin_needed = if found && op_symbol(fst) !== :(::)
         len_to_first_placeholder
     else
         # Can't nest the op or RHS. That means that we need to account for the entire RHS,

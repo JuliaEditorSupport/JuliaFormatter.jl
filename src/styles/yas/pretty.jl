@@ -33,7 +33,9 @@ function options(::YASStyle)
 end
 
 function is_binaryop_nestable(::YASStyle, cst::JuliaSyntax.GreenNode)
-    return !(defines_function(cst) || is_assignment(cst) || op_kind(cst) in KSet"=> ->")
+    # TODO(penelopeysm): This should include `x => y` as well, but we can't get that info
+    # from the CST, we need to check the source code.
+    return !(defines_function(cst) || is_assignment(cst) || kind(cst) === K"->")
 end
 
 # Implementation of p_import for YAS is the same as for DefaultStyle, except that we don't

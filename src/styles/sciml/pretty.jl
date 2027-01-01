@@ -37,7 +37,9 @@ function options(::SciMLStyle)
 end
 
 function is_binaryop_nestable(::SciMLStyle, cst::JuliaSyntax.GreenNode)
-    !defines_function(cst) && !is_assignment(cst) && !(op_kind(cst) in KSet"=> -> in")
+    # TODO(penelopeysm): This should include `x => y` as well, but we can't get that info
+    # from the CST, we need to check the source code.
+    !defines_function(cst) && !is_assignment(cst) && !(kind(cst) in KSet"-> in")
 end
 
 const CST_T = [JuliaSyntax.GreenNode]
