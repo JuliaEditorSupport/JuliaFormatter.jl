@@ -71,7 +71,8 @@ julia> JuliaSyntax.parseall(JuliaSyntax.GreenNode, "+y")
      2:2      │    Identifier           ✔
 ```
 
-See https://github.com/JuliaLang/JuliaSyntax.jl/issues/548 for more information.
+See https://github.com/JuliaLang/JuliaSyntax.jl/issues/548 for more information (and this
+'problem' only got worse in JuliaSyntax v2, where even more operator kinds were removed).
 """
 function source_op_from_offset(
     s::State,
@@ -328,13 +329,17 @@ end
 """
     source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
 
-Return the operator used in the expression `cst`, or `nothing` if there isn't one. `s.offset`
-must be at the start of `cst`. For example:
+Return the top-level operator of the expression `cst`, or `nothing` if `cst` is not itself an
+operator expression. This does not look inside the operands. `s.offset` must be at the start
+of `cst`. For example:
 
     a => b      returns :(=>)
     a && b      returns :&&
     a .+ b      returns :+     (the dot is not included)
     a += b      returns Symbol("op=")
+    a + b * c   returns :+     (`b * c` is a nested expression)
+    a < b <= c  returns :<     (the first one, if there are several)
+    f(a + b)    returns nothing
 """
 function source_op(s::State, cst::JuliaSyntax.GreenNode)::Union{Nothing,Symbol}
     # Some operators have their own kind of node (e.g. `a && b` is a K"&&" node), in which
