@@ -949,16 +949,17 @@ function unary_info(x::JuliaSyntax.GreenNode)
         # `x'` or `x'ᵀ`
         false
     elseif JuliaSyntax.is_operator(x) && haschildren(x)
-        # `<:x`
+        # `$x`, `&x`, or an operator on its own such as `.+` or `+=`
         childs_no_whitespace = filter(c -> !JuliaSyntax.is_whitespace(c), children(x))
         if length(childs_no_whitespace) != 2
             # Not unary at all
             nothing
         elseif JuliaSyntax.is_operator(childs_no_whitespace[1])
-            # `<:x`
+            # `$x`, `&x`, or `.+`, which is [.](., +)
             true
         elseif JuliaSyntax.is_operator(childs_no_whitespace[end])
-            # `x...`
+            # `+=` on its own, e.g. in `:+=`, which is [op=](+, =). This isn't really a
+            # postfix operator, but treating it as one formats it correctly.
             false
         else
             error("unreachable: unary operation node with no child operator")
