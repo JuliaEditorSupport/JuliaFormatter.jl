@@ -832,22 +832,56 @@ function is_typedef(fst::FST)
     fst.typ in (Struct, Mutable, Primitive, Abstract)
 end
 
-function is_opcall(x::JuliaSyntax.GreenNode)
-    if is_binary(x) || kind(x) == K"comparison" || is_chain(x) || unary_info(x) !== nothing
-        return true
-    end
+"""
+    unwrap_parens(x::JuliaSyntax.GreenNode)::JuliaSyntax.GreenNode
+
+Return the expression inside any parentheses around `x`. For example, this gives the node for
+`a + b` if `x` is `(a + b)` or `((a + b))`. If `x` isn't in parentheses, it is returned
+unchanged.
+"""
+function unwrap_parens(x::JuliaSyntax.GreenNode)::JuliaSyntax.GreenNode
     if kind(x) === K"parens" && haschildren(x)
         childs = children(x)
         idx = findfirst(
             n -> !JuliaSyntax.is_whitespace(kind(n)) && !(kind(n) in KSet"( )"),
             childs,
         )
-        if isnothing(idx)
-            return false
-        end
-        return is_opcall(childs[idx])
+        return isnothing(idx) ? x : unwrap_parens(childs[idx])
     end
-    return false
+    return x
+end
+
+"""
+    is_operator_expr(x::JuliaSyntax.GreenNode)::Bool
+
+Whether `x` is an expression written with an operator, or is such an expression in
+parentheses. For example, this is true for each of these:
+
+    a + b    a < b < c    -x    x'    a && b    x = y    a.b    (a + b)
+
+It is not true for splats such as `x...`, since `...` isn't an operator.
+"""
+function is_operator_expr(x::JuliaSyntax.GreenNode)::Bool
+    x = unwrap_parens(x)
+    return is_binary(x) ||
+           kind(x) === K"comparison" ||
+           is_chain(x) ||
+           unary_info(x) !== nothing
+end
+
+"""
+    disable_nesting_in_brackets(x::JuliaSyntax.GreenNode)::Bool
+
+Whether to avoid breaking lines inside `x` when it is directly inside square brackets, i.e.
+when it is an index such as `a + b` in `v[a + b]`, or an element of a matrix row such as
+`a + b` in `[a + b c]`.
+
+This is true for operator expressions and for splats, e.g. `x...` in `v[x...]`. Either can
+also be in parentheses.
+"""
+function disable_nesting_in_brackets(x::JuliaSyntax.GreenNode)::Bool
+    x = unwrap_parens(x)
+    return is_operator_expr(x) || (kind(x) === K"..." && haschildren(x))
 end
 
 function is_gen(x::JuliaSyntax.GreenNode)
@@ -902,9 +936,10 @@ Returns:
 
 - `true` if `x` is a prefix unary operator application, such as `+x` or `<:x`
 
-- `false` if `x` is a postfix unary operator application, such as `x'` or `x...`;
+- `false` if `x` is a postfix unary operator application, such as `x'`;
 
-- `nothing` if `x` is not an application of a unary operator.
+- `nothing` if `x` is not an application of a unary operator. This includes splats such as
+  `x...`, since `...` isn't an operator. Those are handled by `p_splat`.
 """
 function unary_info(x::JuliaSyntax.GreenNode)
     return if JuliaSyntax.is_prefix_op_call(x)
@@ -914,16 +949,17 @@ function unary_info(x::JuliaSyntax.GreenNode)
         # `x'` or `x'ᵀ`
         false
     elseif JuliaSyntax.is_operator(x) && haschildren(x)
-        # `<:x` or `x...`
+        # `$x`, `&x`, or an operator on its own such as `.+` or `+=`
         childs_no_whitespace = filter(c -> !JuliaSyntax.is_whitespace(c), children(x))
         if length(childs_no_whitespace) != 2
             # Not unary at all
             nothing
         elseif JuliaSyntax.is_operator(childs_no_whitespace[1])
-            # `<:x`
+            # `$x`, `&x`, or `.+`, which is [.](., +)
             true
         elseif JuliaSyntax.is_operator(childs_no_whitespace[end])
-            # `x...`
+            # `+=` on its own, e.g. in `:+=`, which is [op=](+, =). This isn't really a
+            # postfix operator, but treating it as one formats it correctly.
             false
         else
             error("unreachable: unary operation node with no child operator")

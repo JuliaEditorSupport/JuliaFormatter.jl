@@ -530,6 +530,8 @@ function pretty(
     elseif !isnothing(do_block_idx)
         # Example: `map(xs) do x; x + 1; end` is a call node with a do child.
         p_do_call(style, node, s, ctx, lineage, do_block_idx)
+    elseif k === K"..." && haschildren(node)
+        p_splat(style, node, s, ctx, lineage)
     elseif _unaryinfo !== nothing
         # _unaryinfo === nothing means that it's not unary; true/false indicates whether
         # it's a prefix/postfix.
@@ -3679,7 +3681,7 @@ function p_binaryopcall(
         elseif JuliaSyntax.is_whitespace(c)
             add_node!(t, n, s; join_lines = true)
         else
-            if (op_sym === :(:) && is_opcall(c) && !(kind(c) in KSet"parens ."))
+            if (op_sym === :(:) && is_operator_expr(c) && !(kind(c) in KSet"parens ."))
                 # Add parentheses around expressions on either side of a range. We manually
                 # exclude field access to avoid parenthesising e.g. [1:a.b] -> [1:(a.b)].
                 # TODO(penelopeysm): Add a config option for this parenthesisation (false
@@ -3877,6 +3879,47 @@ function p_unaryopcall(
         end
         add_node!(t, n, s; join_lines = true)
     end
+    t
+end
+
+"""
+    p_splat(ds, cst, s, ctx, lineage)
+
+Format a splat such as `x...`.
+
+JuliaSyntax gives each of the three dots its own leaf node, so the CST for `x...` is
+`[...](x, ., ., .)`. There may also be whitespace or comments before the dots, as in `x ...`.
+We join the dots, so that the FST has a single `...` token.
+
+`...` isn't an operator, but we still use a `Unary` FST node, because the nesting code for
+those leaves enough room for the `...` after the operand.
+"""
+function p_splat(
+    ds::AbstractStyle,
+    cst::JuliaSyntax.GreenNode,
+    s::State,
+    ctx::PrettyContext,
+    lineage::Vector{Tuple{JuliaSyntax.Kind,Bool,Bool}},
+)
+    style = getstyle(ds)
+    t = FST(Unary, nspaces(s))
+
+    # The dots are always the last three children.
+    childs = children(cst)
+    dots = childs[(end-2):end]
+    all(c -> kind(c) === K"." && !haschildren(c), dots) ||
+        error("unexpected children for splat node", cst)
+
+    for (i, c) in enumerate(childs[1:(end-3)])
+        if i > 1 && kind(c) === K"Whitespace"
+            add_node!(t, Whitespace(1), s)
+        end
+        add_node!(t, pretty(style, c, s, ctx, lineage), s; join_lines = true)
+    end
+
+    loc = cursor_loc(s)
+    s.offset += sum(span, dots)
+    add_node!(t, FST(OPERATOR, loc[2], loc[1], loc[1], "..."), s; join_lines = true)
     t
 end
 
@@ -4197,8 +4240,6 @@ function p_parens(
                 s;
                 join_lines = true,
             )
-        elseif is_opcall(c)
-            add_node!(t, pretty(style, c, s, ctx, lineage), s; join_lines = true)
         else
             add_node!(t, pretty(style, c, s, ctx, lineage), s; join_lines = true)
         end
@@ -4705,7 +4746,7 @@ function p_ref(
             if has_more_args_to_come(childs, i + 1, K"]")
                 add_node!(t, Placeholder(1), s)
             end
-        elseif is_opcall(a)
+        elseif disable_nesting_in_brackets(a)
             n = pretty(style, a, s, newctx(ctx; from_ref = true, nonest = true), lineage)
             add_node!(t, n, s; join_lines = true)
         else
@@ -5161,7 +5202,7 @@ function p_row(
     # (b) Or this node will have an nrow/row child that ends with a newline.
 
     for (i, a) in enumerate(childs)
-        nonest = is_opcall(a)
+        nonest = disable_nesting_in_brackets(a)
         # Threading is_last_ncat_or_nrow_arg through here handles case (b).
         is_last_ncat_or_nrow_arg =
             is_last_arg_of_parent && i == last_arg_idx && kind(a) in KSet"nrow row"

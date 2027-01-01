@@ -520,7 +520,7 @@ function p_ref(
     first_arg_idx = findnext(n -> !JuliaSyntax.is_whitespace(n), childs, idx + 1)
 
     for (i, a) in enumerate(childs)
-        n = if is_opcall(a)
+        n = if disable_nesting_in_brackets(a)
             pretty(style, a, s, newctx(ctx; nonest = true), lineage)
         else
             pretty(style, a, s, ctx, lineage)
