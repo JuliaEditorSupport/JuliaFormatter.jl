@@ -16,7 +16,7 @@ This covers, for example:
 - `f.(x)`   ->   K"dotcall"
 - `<=(x)`   ->   K"call"
 - `.<=(x)`  ->   K"call" (with a dotted caller)
-- `<:(x)`   ->   K"<:", caught by is_type_operator
+- `<:(x)`   ->   K"<:" (caught by explicit check for KSet"<: >:")
 - `.<:(x)`  ->   K"call" (with a dotted caller)
 
 `<:` and `>:` are special-cased by JuliaSyntax to return K"<:" and K">:" nodes rather than
@@ -46,7 +46,7 @@ true
 """
 function is_function_call(cst::JS.GreenNode)
     JS.is_leaf(cst) && return false
-    return if JS.is_type_operator(cst)
+    return if kind(cst) in KSet"<: >:"
         any(c -> kind(c) in KSet"( parens", JS.children(cst))
     elseif kind(cst) in KSet"call dotcall"
         if JS.is_infix_op_call(cst)
@@ -134,6 +134,10 @@ want here.
 """
 function is_really_whitespace(cst::JS.GreenNode)
     return kind(cst) in KSet"Whitespace NewlineWs"
+end
+
+function is_macro_name(cst::JS.GreenNode)
+    return kind(cst) in KSet"macro_name StrMacroName CmdMacroName"
 end
 
 end # module Shims

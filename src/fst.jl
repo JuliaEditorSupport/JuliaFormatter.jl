@@ -974,7 +974,7 @@ function is_assignment(x::FST)
 end
 
 function is_assignment(t::JuliaSyntax.GreenNode)
-    return JuliaSyntax.is_syntactic_assignment(t) && haschildren(t)
+    return kind(t) in KSet"= .= op= .op= :=" && haschildren(t)
 end
 is_assignment(::Nothing) = false
 

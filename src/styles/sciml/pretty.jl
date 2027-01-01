@@ -150,7 +150,7 @@ function p_macrocall(
 
         override = (i == first_arg_idx) || kind(a) === K")"
 
-        if JuliaSyntax.is_macro_name(a) || kind(a) === K"("
+        if Shims.is_macro_name(a) || kind(a) === K"("
             add_node!(t, n, s; join_lines = true)
         elseif kind(a) === K","
             add_node!(t, n, s; join_lines = true)
