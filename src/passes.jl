@@ -372,7 +372,7 @@ function long_to_short_function_def!(fst::FST, s::State)
     end
 
     funcdef = FST(Binary, fst.indent)
-    funcdef.metadata = Metadata(; op_kind = K"=", is_short_form_function = true)
+    funcdef.metadata = Metadata(; op_kind = K"=", is_short_form_function = true, is_assignment=true)
     kw = (join_lines = true, override_join_lines_based_on_source = true)
 
     add_node!(funcdef, lhs, s; kw...)
