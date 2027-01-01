@@ -276,11 +276,11 @@ function source_operator_indices(cst::JuliaSyntax.GreenNode)
     nonws_args == 0 &&
         error("no non-whitespace children found for operator node; should not happen")
 
-    if kind(cst) === K"op="
-        # 4 args for `x += y`, 5 args for `x .+= y` (the dot is preserved as a
-        # flag in JuliaSyntax but the kind is the same).
-        (nonws_args == 4 || nonws_args == 5) ||
-            error("unexpected number of args for op= node", nonws_args, cst)
+    if has_split_operator(cst)
+        # 5 args for `x .+= y`; 4 args for everything else, e.g. `x += y` or `x .= y`.
+        expected_args = kind(cst) === K".op=" ? 5 : 4
+        nonws_args == expected_args ||
+            error("unexpected number of args for split operator node", nonws_args, cst)
         return args[2:(end-1)]
     elseif kind(cst) === K"comparison"
         # `x < y < z < ... < w` has `2n - 1` args where `n >= 2`.
@@ -3388,7 +3388,10 @@ function p_binaryopcall(
         is_short_form_function = is_expandable_short_func,
     )
 
-    has_dot = kind(cst) === K"dotcall"
+    # This is true for expressions like `a .+ b`, but NOT for `a .= b`, `a .&& b`, `a .|| b`, or
+    # `a .+= b`, which are dotted but have their own kinds of nodes. So this is not the same as
+    # `op.dotted`.
+    is_dotcall = kind(cst) === K"dotcall"
 
     ### Decide whether the binary operator should be printed with whitespace around it.
 
@@ -3461,7 +3464,10 @@ function p_binaryopcall(
     # `force_whitespace` takes precedence over `force_no_whitespace` if both are true.
     emit_whitespace_around_binop = if force_whitespace
         true
-    elseif has_dot
+    elseif is_dotcall
+        # TODO(penelopeysm): This is done for backwards compatibility but it is pretty
+        # weird, because it means that we always emit spaces around `a.+b` whereas `a.=b`
+        # depends on what the user wrote.
         true
     elseif op_sym in (:in, :isa)
         # Avoid `x in y` -> `xiny`, even in contexts where `force_no_whitespace` is true
@@ -3496,10 +3502,10 @@ function p_binaryopcall(
                 off += span(c)
             end
         end
-        # For `op=` the operator is split over several tokens (e.g. `+` and `=`), which are
+        # Some operators are split over several tokens (e.g. `+` and `=` in `+=`), which are
         # emitted as a single unit; treat them as one token. Everywhere else each entry in
         # `op_indices` is a separate operator (e.g. the two `+` in the chain `a + b + c`).
-        op_ranges = if kind(cst) === K"op="
+        op_ranges = if has_split_operator(cst)
             [first(op_indices):last(op_indices)]
         else
             [i:i for i in op_indices]
@@ -3550,7 +3556,7 @@ function p_binaryopcall(
             true
         end
 
-        if kind(cst) === K"op=" && i == first(op_indices)
+        if has_split_operator(cst) && i == first(op_indices)
             loc = cursor_loc(s)
             op_span = sum(span, childs[first(op_indices):last(op_indices)]; init = 0)
             val = getsrcval(s.doc, (s.offset):(s.offset+op_span-1))
@@ -3574,7 +3580,8 @@ function p_binaryopcall(
         end
 
         child_standalone = if !(
-            kind(c) in KSet"|| &&" && kind_to_symbol(kind(c)) !== op_sym
+            kind(c) in KSet"|| && .|| .&&" &&
+            op_symbol(op_from_kind(kind(c))) !== op_sym
         )
             standalone_binary_circuit
         elseif is_short_func && i == rhs_idx && standalone_binary_circuit === Standalone
@@ -3606,7 +3613,7 @@ function p_binaryopcall(
         if is_op && n.typ === IDENTIFIER
             n.typ = OPERATOR
             sym = source_op_from_offset(s, c, offset)::Symbol
-            n.metadata = Metadata(; op = Op(sym, has_dot))
+            n.metadata = Metadata(; op = Op(sym, is_dotcall))
         end
         if is_dot && haschildren(c) && length(children(c)) == 2
             # [.]
@@ -3707,9 +3714,9 @@ function p_binaryopcall(
     end
 
     if nest && (
-        kind(cst) === K"op=" ||
+        has_split_operator(cst) ||
         length(op_indices) == 1 ||
-        (length(op_indices) == 2 && has_dot)
+        (length(op_indices) == 2 && is_dotcall)
     )
         # for indent, will be converted to `indent` if needed
         insert!(t.nodes::Vector{FST}, length(t.nodes::Vector{FST}), Placeholder(0))

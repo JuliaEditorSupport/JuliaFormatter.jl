@@ -870,7 +870,7 @@ function _callinfo(x::JuliaSyntax.GreenNode)
         args = count(n -> !JuliaSyntax.is_whitespace(n), children(x))
         nops = div(args - 1, 3)
         return nops, nops + 1
-    elseif k === K"op="
+    elseif has_split_operator(x)
         return 1, 2
     elseif JuliaSyntax.is_operator(x) && haschildren(x)
         args = count(n -> !JuliaSyntax.is_whitespace(n), children(x))
@@ -1093,6 +1093,27 @@ function op_from_kind(k::JuliaSyntax.Kind)::Op
     else
         Op(kind_to_symbol(k), false)
     end
+end
+
+"""
+    has_split_operator(cst::JuliaSyntax.GreenNode)::Bool
+
+Whether `cst` is a binary expression whose single operator is made up of several sibling
+nodes in the CST. For example, these are the non-whitespace children of each expression:
+
+    a += b      a, +, =, b
+    a .= b      a, ., =, b
+    a .&& b     a, ., &&, b
+    a .+= b     a, ., +, =, b
+
+The pieces have to be put back together, so that the FST has a single operator node (`+=`,
+`.=`, and so on).
+
+This doesn't include operators such as `a .+ b`. Those are K"dotcall" nodes, for which the
+dot is kept as a separate node in the FST.
+"""
+function has_split_operator(cst::JuliaSyntax.GreenNode)::Bool
+    return kind(cst) in KSet"op= .op= .= .&& .||"
 end
 
 """
